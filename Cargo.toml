@@ -1,0 +1,9 @@
+[package]
+name = "swmath"
+version = "0.32.0"
+edition = "2021"
+rust-version = "1.66"
+description = "no_std, dependency-free software math library with deterministic i64 fixed-point internals"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
