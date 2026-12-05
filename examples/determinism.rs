@@ -18,6 +18,8 @@
 //! below the total hash names the exact function that diverged.
 
 use swmath::{
+    w2exp, w2expm1, w2log, w2log1p, Wq2, acosh_wide2, asinh_wide2, atanh_wide2, cosh_wide2,
+    exp_wide2, expm1_wide2, log1p_wide2, log_wide2, sinh_wide2, tanh_wide2,
     acos, acos_f32, acosh_f32, acosh_f64, acosh_wide, argmax, argmin, asin, asin_f32, asinh_f32,
     asinh_f64, asinh_wide, atan, atan_f32, atan2, atan2_f32, atanh_f32, atanh_f64, atanh_wide,
     cbrt, cbrt_f32, cbrt_f64, cos, cosh_f32, cosh_f64, cosh_wide, dot, energy, exp, exp2, exp2_f32,
@@ -108,6 +110,12 @@ impl Fnv {
         self.fix(c.b2);
         self.fix(c.a1);
         self.fix(c.a2);
+    }
+    fn wq2(&mut self, v: Wq2) {
+        self.word(v.hi() as u64);
+        self.word(v.m2());
+        self.word(v.m1());
+        self.word(v.lo());
     }
 }
 
@@ -2118,6 +2126,172 @@ fn main() {
     }
     total.word(sec.0);
     println!("filters         {:016x}", sec.0);
+
+    // M33: the Q127.128 internal mode — full-width 256-bit LCG draws into
+    // the four wide2 cores and the six hyperbolic cores (all four output
+    // words hashed), the rail/anchor corners, the ten *_wide2 wrappers
+    // over full-width Wq draws (both output words hashed), the Wq2
+    // arithmetic (mul/div/fma/sqrt) over full-width draws plus the
+    // generator's tie anchors, and the round-trip chain
+    // Wq -> Wq2 -> arithmetic -> Wq.
+    sec = Fnv::new();
+    {
+        let mut g = Lcg::new(0x3C);
+        for _ in 0..n {
+            let x = Wq2::from_bits(
+                (g.next_u64() >> 1) as i64,
+                g.next_u64(),
+                g.next_u64(),
+                g.next_u64(),
+            );
+            sec.wq2(w2exp(x));
+            sec.wq2(w2log(x));
+            sec.wq2(w2expm1(x));
+            sec.wq2(w2log1p(x));
+        }
+        for x in [
+            Wq2::ZERO,
+            Wq2::ONE,
+            Wq2::MIN,
+            Wq2::MAX,
+            Wq2::from_bits(0, 1, 0, 0),
+            Wq2::from_bits(0, 2, 0, 0),
+            Wq2::from_bits(0, 89, 0, 0),
+            Wq2::from_bits(-1, u64::MAX - 88, 0, 0),
+        ]
+        .iter()
+        {
+            sec.wq2(w2exp(*x));
+            sec.wq2(w2log(*x));
+            sec.wq2(w2expm1(*x));
+            sec.wq2(w2log1p(*x));
+        }
+    }
+    {
+        let mut g = Lcg::new(0x3D);
+        for _ in 0..n {
+            let x = Wq2::from_bits(
+                (g.next_u64() >> 1) as i64,
+                g.next_u64(),
+                g.next_u64(),
+                g.next_u64(),
+            );
+            sec.word(sinh_wide2(x.to_wq()).hi() as u64);
+            sec.word(sinh_wide2(x.to_wq()).lo());
+            sec.word(cosh_wide2(x.to_wq()).hi() as u64);
+            sec.word(cosh_wide2(x.to_wq()).lo());
+            sec.word(tanh_wide2(x.to_wq()).hi() as u64);
+            sec.word(tanh_wide2(x.to_wq()).lo());
+        }
+        for _ in 0..n / 4 {
+            let x = Wq2::from_bits(
+                (g.next_u64() >> 3) as i64,
+                g.next_u64() >> 3,
+                g.next_u64(),
+                g.next_u64(),
+            );
+            sec.wq2(w2exp(x));
+            sec.wq2(w2log(x));
+        }
+    }
+    {
+        let mut g = Lcg::new(0x3E);
+        for _ in 0..n {
+            let x = Wq::from_bits((g.next_u64() >> 1) as i64, g.next_u64());
+            sec.word(exp_wide2(x).hi() as u64);
+            sec.word(exp_wide2(x).lo());
+            sec.word(log_wide2(x).hi() as u64);
+            sec.word(log_wide2(x).lo());
+            sec.word(expm1_wide2(x).hi() as u64);
+            sec.word(expm1_wide2(x).lo());
+            sec.word(log1p_wide2(x).hi() as u64);
+            sec.word(log1p_wide2(x).lo());
+            sec.word(sinh_wide2(x).hi() as u64);
+            sec.word(sinh_wide2(x).lo());
+            sec.word(cosh_wide2(x).hi() as u64);
+            sec.word(cosh_wide2(x).lo());
+            sec.word(tanh_wide2(x).hi() as u64);
+            sec.word(tanh_wide2(x).lo());
+            sec.word(asinh_wide2(x).hi() as u64);
+            sec.word(asinh_wide2(x).lo());
+            sec.word(acosh_wide2(x).hi() as u64);
+            sec.word(acosh_wide2(x).lo());
+            sec.word(atanh_wide2(x).hi() as u64);
+            sec.word(atanh_wide2(x).lo());
+        }
+        for x in [Wq::ZERO, Wq::ONE, Wq::MAX, Wq::MIN].iter() {
+            sec.word(exp_wide2(*x).hi() as u64);
+            sec.word(exp_wide2(*x).lo());
+            sec.word(log_wide2(*x).hi() as u64);
+            sec.word(log_wide2(*x).lo());
+            sec.word(tanh_wide2(*x).hi() as u64);
+            sec.word(tanh_wide2(*x).lo());
+            sec.word(acosh_wide2(*x).hi() as u64);
+            sec.word(acosh_wide2(*x).lo());
+            sec.word(atanh_wide2(*x).hi() as u64);
+            sec.word(atanh_wide2(*x).lo());
+        }
+    }
+    {
+        let mut g = Lcg::new(0x3F);
+        for _ in 0..n {
+            let a = Wq2::from_bits(
+                (g.next_u64() >> 1) as i64,
+                g.next_u64(),
+                g.next_u64(),
+                g.next_u64(),
+            );
+            let b = Wq2::from_bits(
+                (g.next_u64() >> 1) as i64,
+                g.next_u64(),
+                g.next_u64(),
+                g.next_u64(),
+            );
+            let c = Wq2::from_bits(
+                (g.next_u64() >> 1) as i64,
+                g.next_u64(),
+                g.next_u64(),
+                g.next_u64(),
+            );
+            sec.wq2(a.mul(b));
+            sec.wq2(a.div(b));
+            sec.wq2(a.fma(b, c));
+            sec.wq2(a.add(b));
+            sec.wq2(a.sub(b));
+            sec.wq2(a.neg());
+        }
+        for a in [Wq2::ZERO, Wq2::ONE, Wq2::MIN, Wq2::MAX].iter() {
+            for b in [Wq2::ZERO, Wq2::ONE, Wq2::MIN, Wq2::MAX].iter() {
+                sec.wq2(a.mul(*b));
+                sec.wq2(a.div(*b));
+                sec.wq2(a.add(*b));
+                sec.wq2(a.sub(*b));
+            }
+            sec.wq2(a.sqrt());
+        }
+        // the generator's tie anchors: raw 3 * 0.5 -> raw 2 (half-up),
+        // raw 1 / 2.0 -> raw 1, the correctly rounded sqrt(2.0), and the
+        // single-rounding fma across the rail
+        sec.wq2(Wq2::from_bits(0, 0, 0, 3).mul(Wq2::from_bits(0, 0, 1u64 << 63, 0)));
+        sec.wq2(Wq2::from_bits(0, 0, 0, 1).div(Wq2::from_bits(0, 2, 0, 0)));
+        sec.wq2(Wq2::from_bits(0, 1, 0, 0).neg().div(Wq2::from_bits(0, 2, 0, 0)));
+        sec.wq2(Wq2::from_bits(0, 1, 0, 0).sqrt());
+        sec.wq2(Wq2::MAX.fma(
+            Wq2::from_bits(0, 2, 0, 0),
+            Wq2::from_bits(i64::MIN, 0, 0, 1),
+        ));
+        // the round-trip chain Wq -> Wq2 -> mul -> Wq
+        let mut g = Lcg::new(0x41);
+        for _ in 0..n / 2 {
+            let x = Wq::from_bits((g.next_u64() >> 1) as i64, g.next_u64());
+            let y = Wq::from_bits((g.next_u64() >> 1) as i64, g.next_u64());
+            let p = Wq2::from_wq(x).mul(Wq2::from_wq(y)).to_wq();
+            sec.word(p.hi() as u64);
+            sec.word(p.lo());
+        }
+    }
+    total.word(sec.0);
+    println!("wide2           {:016x}", sec.0);
 
     println!();
     println!("swmath determinism hash: {:016x}", total.0);
