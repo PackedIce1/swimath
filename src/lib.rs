@@ -454,8 +454,12 @@
 //! ```
 
 #![no_std]
+#![cfg_attr(test, allow(unused_imports))]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+#[cfg(test)]
+extern crate std;
 
 pub mod blep;
 pub mod sinc;
@@ -481,12 +485,19 @@ pub mod window;
 
 mod consts;
 pub mod wq;
+pub mod wq2;
 pub mod wide;
+pub mod wide2;
 mod explog;
 
 pub use fft::{fft_bfp, ifft_bfp};
 pub use fix::Fix;
 pub use wq::Wq;
+pub use wq2::Wq2;
+pub use wide2::{
+    acosh_wide2, asinh_wide2, atanh_wide2, cosh_wide2, exp_wide2, expm1_wide2, log1p_wide2,
+    log_wide2, sinh_wide2, tanh_wide2, w2exp, w2expm1, w2log, w2log1p,
+};
 pub use interp::{
     hermite4, hermite4_f32, hermite4_f64, lerp, lerp_f32, lerp_f64, map_range, map_range_f32,
     map_range_f64, smoothstep, smoothstep01, smoothstep01_f32, smoothstep01_f64, smoothstep_f32,
