@@ -33,6 +33,7 @@ hardware floating point — so results are **bit-identical on every OS
 | M21: the fused multiply-accumulate — `fma(a, b, c)` + `checked_fma`/`wrapping_fma` and the wide `Wq::fma` | done, correctly rounded wherever the exact sum fits (one full bit of headroom in the 128-bit register), bit-identical to `mul.add` in range (proven), the cross-saturation band is where the fused form wins, audited bit-exact (2937 + 1899 vectors) |
 | M22: the buffer reductions — `sum`, `dot`, `energy`, `rms`, `mean`, `min`/`max` + `argmin`/`argmax`, `wrapping_sum`/`wrapping_dot` over `&[Fix]` | done, exact wide accumulators with one final step: `sum` exact up to the single clamp, `dot`/`energy`/`mean`/`rms` correctly rounded (`rms` over the exact rational radicand E/N with the integer tie test), constant buffers exact, audited bit-exact (307 + 235×3 + 115 vectors) |
 | M23: the Lambert W function — `lambert_w0`/`lambert_wm1` + the wide `wlambert_w0`/`wlambert_wm1` cores and f32/f64 wrappers | done, both real branches of `w e^w = x` on `[−1/e, ∞)` / `[−1/e, 0)`: exact branch-point series seeds + restructured wide Halley (proven-positive denominator, no intermediate saturation), `w0` correct to 0 fix raws of the reference over the whole domain sweep, `wm1` to ≤ 13 raws (the documented wide-exp quantization floor), audited vs mpmath at 60 digits with adversarial ±2-wide-ulp propagation (379 + 242 + 317 vectors) |
+| M33: the quadruple-wide internal mode — `Wq2` (Q127.128 on 256 software bits) + the wide2 function family | in progress: cores + wrappers bit-exact vs the simulator, all ten wrappers audited correctly rounded at Q63.64 (max 0.4999 wide ulps), the octave count proven via the CF bound, gates running |
 
 ## Representation
 
@@ -1002,6 +1003,57 @@ lerps four components onto the Fix rails at once), fixed with a
 saturating fold whose answer is identical to the true 2^64's
 (`Fix::MAX`) for every sigma, and pinned by a hand test at the
 all-rail corner.
+
+## The Q127.128 internal mode (M33)
+
+The quadruple-wide sibling: `Wq2` is a Q127.128 fixed-point number —
+value `= bits * 2^-128` held as a 256-bit two's complement integer (four
+64-bit words, never `i128`, never a float — the same software-limb
+determinism contract as everything else). One `Wq` grid step is `2^64`
+`Wq2` steps, so promoting a `Wq` into `Wq2` is EXACT and rounding a `Wq2`
+result back loses at most half a Q63.64 ulp. That is what the ten
+`*_wide2` wrappers (`exp_wide2`, `log_wide2`, `expm1_wide2`, `log1p_wide2`,
+`sinh_wide2`, `cosh_wide2`, `tanh_wide2`, `asinh_wide2`, `acosh_wide2`,
+`atanh_wide2` — all `Wq -> Wq`) buy: the whole pipeline runs at Q127.128
+and rounds ONCE at the Q63.64 boundary, replacing the Q63.64 cores'
+1-2 wide-ulp floors with a **correctly rounded** result (the codegen
+audit: max 0.4990-0.4999 wide ulps over ~120k points, target <= 0.5).
+
+The type's arithmetic follows the house rules (saturating rails at
+`+-2^127`, round-half-up toward +infinity on every narrowing, toward-
++infinity tie folds for division, `x / 0` rails by sign, `0 / 0` -> zero,
+`sqrt` of a negative -> the limit at zero). All products run through the
+exact 512-bit limb multiply; `div` through a 384-step restoring divider
+with the exact remainder for the tie test; `sqrt` through the 192-step
+digit-by-digit root over the exact 384-bit radicand (correctly rounded,
+ties impossible by the parity argument). `fma` accumulates the exact
+512-bit product and the exact addend in one 512-bit register with a
+single half-up narrowing — across the rail it stays exact where the split
+form clamps (`MAX.fma(2, MIN + 1 raw)` lands on `MAX`; the split form
+collapses to 0).
+
+The wide2 cores mirror the wide ones one level up: `w2exp` forms the
+octave count `k = round_half_up(x*log2(e))` from the EXACT 512-bit product
+with the 256-fractional-bit `log2(e)` constant — the count's correctness
+is PROVEN by the classical continued-fraction bound (every partial
+quotient of log2(e) up to denominator 2^131 stays under 2^115, putting the
+closest half-integer approach 2^33 above the constant's capture window);
+the reduced argument stays at the exact 2^256 scale through the degree-22
+pinned minimax; `w2log` runs the 384-step restoring divider for
+`s = (m-1)/(m+1)` at Q1.254 and the exact rationals `1/(2n+1)` through
+degree 39 (tail `(1/3)^81 < 2^-133`); `w2expm1`/`w2log1p` are pinned
+degree-23/67 minimaxes on `|x| <= 1/2`. The coefficient tables live at
+Q1.251 rather than Q1.254 because the log1p/atanh monomial minimax
+coefficients reach ~9.1 in value (the `x = -1` / `t = 1` branch points) —
+past the signed-256-bit word at Q1.254 — and the 2^-252 quantization sits
+~120 bits below the accuracy budget. The Wq2-native cores audit at the
+wide2 scale (1 wide2 ulp = 2^-128): w2exp 0.76, w2expm1 0.76, w2log 0.81,
+w2log1p 0.84, w2sinh 0.93, w2cosh 0.75, w2tanh 1.47, w2asinh 1.20,
+w2atanh 0.96, w2acosh 4.08 wide2 ulps (the last is the `(1, 2)` mid-band
+composition floor `log1p(t + sqrt(2t + t^2))`, measured densely — M11's
+identical structure sampled that band sparsely; the wrapper stays
+correctly rounded because 4*2^-128 sits ~60 bits below the Q63.64
+rounding's 2^-65 requirement).
 
 ## Fast filter coefficient solvers (M32)
 
